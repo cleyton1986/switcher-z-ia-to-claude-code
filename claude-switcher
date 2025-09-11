@@ -6,11 +6,48 @@
 # Path to settings file
 SETTINGS_FILE="$HOME/.claude/settings.json"
 
-# Handle different options
-if [ $# -eq 0 ]; then
-    # No parameters provided, launch original Claude Code
-    echo "Launching original Claude Code..."
+# Function to detect Claude Code installation path
+detect_claude_path() {
+    # Try common installation paths
+    local paths=(
+        "$HOME/.claude/local/claude"
+        "$(which claude 2>/dev/null)"
+        "/usr/local/bin/claude"
+        "/opt/claude/claude"
+    )
     
+    for path in "${paths[@]}"; do
+        if [ -n "$path" ] && [ -x "$path" ]; then
+            echo "$path"
+            return 0
+        fi
+    done
+    
+    # If not found, try to use 'claude' from PATH
+    if command -v claude >/dev/null 2>&1; then
+        echo "claude"
+        return 0
+    fi
+    
+    echo "Error: Claude Code installation not found." >&2
+    echo "Please ensure Claude Code is installed and available in PATH." >&2
+    exit 1
+}
+
+# Function to launch Claude with optional arguments
+launch_claude() {
+    local extra_args="$1"
+    local claude_path=$(detect_claude_path)
+    
+    if [ -n "$extra_args" ]; then
+        $claude_path $extra_args
+    else
+        $claude_path
+    fi
+}
+
+# Function to create empty settings
+create_empty_settings() {
     # Create settings directory if it doesn't exist
     mkdir -p "$HOME/.claude"
     
@@ -18,105 +55,96 @@ if [ $# -eq 0 ]; then
     if [ -f "$SETTINGS_FILE" ]; then
         # Backup existing settings
         cp "$SETTINGS_FILE" "$SETTINGS_FILE.bak"
-        # Create empty settings
-        cat > "$SETTINGS_FILE" << EOF
-{
-  "env": {}
-}
-EOF
-    else
-        # Create empty settings file
-        cat > "$SETTINGS_FILE" << EOF
-{
-  "env": {}
-}
-EOF
     fi
     
-    # Launch Claude Code
-    claude
-else
-    # Parameters provided, handle them
-    case "$1" in
-        --zai)
-            echo "Setting up Claude Code with GLM-4.5 (Z.AI)..."
-            
-            # Check if API key is set
-            if [ -z "$ZAI_API_KEY" ]; then
-                echo "Error: ZAI_API_KEY environment variable is not set."
-                echo "Please set it with: export ZAI_API_KEY=your_api_key_here"
-                exit 1
-            fi
-            
-            # Create settings directory if it doesn't exist
-            mkdir -p "$HOME/.claude"
-            
-            # Create settings file for Z.AI
-            cat > "$SETTINGS_FILE" << EOF
+    # Create empty settings
+    cat > "$SETTINGS_FILE" << EOF
+{
+  "env": {}
+}
+EOF
+}
+
+# Parse arguments
+SKIP_PERMISSIONS=""
+COMMAND=""
+
+# Process all arguments
+for arg in "$@"; do
+    case $arg in
+        --dangerously-skip-permissions)
+            SKIP_PERMISSIONS="--dangerously-skip-permissions"
+            ;;
+        --zai|--original|--status)
+            COMMAND="$arg"
+            ;;
+        *)
+            echo "Unknown option: $arg"
+            echo "Usage: claude-switcher [option] [--dangerously-skip-permissions]"
+            echo "Options:"
+            echo "  (no args)                        Launch original Claude Code"
+            echo "  --original                       Launch original Claude Code"
+            echo "  --zai                           Launch Claude Code with GLM-4.5 (Z.AI)"
+            echo "  --status                        Show current environment settings"
+            echo "  --dangerously-skip-permissions  Skip permission checks (optional)"
+            exit 1
+            ;;
+    esac
+done
+
+# Handle different commands
+case "$COMMAND" in
+    --zai)
+        echo "Setting up Claude Code with GLM-4.5 (Z.AI)..."
+        
+        # Check if API key is set
+        if [ -z "$ZAI_API_KEY" ]; then
+            echo "Error: ZAI_API_KEY environment variable is not set."
+            echo "Please set it with: export ZAI_API_KEY=your_api_key_here"
+            exit 1
+        fi
+        
+        # Create settings directory if it doesn't exist
+        mkdir -p "$HOME/.claude"
+        
+        # Create settings file for Z.AI
+        cat > "$SETTINGS_FILE" << EOF
 {
   "env": {
     "ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic",
     "ANTHROPIC_AUTH_TOKEN": "$ZAI_API_KEY",
-    "ANTHROPIC_MODEL": "glm-4.5"
+    "ANTHROPIC_MODEL": "glm-4.5",
+    "ANTHROPIC_SMALL_FAST_MODEL": "glm-4-32B-0414-128K"
   }
 }
 EOF
-            
-            echo "Configuration updated. Starting Claude Code with GLM-4.5..."
-            # Launch Claude Code
-            claude
-            ;;
-            
-        --original)
-            echo "Setting up original Claude Code..."
-            
-            # Create settings directory if it doesn't exist
-            mkdir -p "$HOME/.claude"
-            
-            # Create empty settings file or remove it to use defaults
-            if [ -f "$SETTINGS_FILE" ]; then
-                # Backup existing settings
-                cp "$SETTINGS_FILE" "$SETTINGS_FILE.bak"
-                # Create empty settings
-                cat > "$SETTINGS_FILE" << EOF
-{
-  "env": {}
-}
-EOF
-            else
-                # Create empty settings file
-                cat > "$SETTINGS_FILE" << EOF
-{
-  "env": {}
-}
-EOF
-            fi
-            
-            echo "Configuration updated. Starting original Claude Code..."
-            # Launch Claude Code
-            claude
-            ;;
-            
-        --status)
-            echo "Current Claude Code environment settings:"
-            if [ -f "$SETTINGS_FILE" ]; then
-                echo "Settings file exists at: $SETTINGS_FILE"
-                echo "Contents:"
-                cat "$SETTINGS_FILE"
-            else
-                echo "No settings file found. Using default Claude Code configuration."
-            fi
-            ;;
-            
-        *)
-            echo "Unknown option: $1"
-            echo "Usage: claude [option]"
-            echo "Options:"
-            echo "  (no args)  Launch original Claude Code"
-            echo "  --zai      Launch Claude Code with GLM-4.5 (Z.AI)"
-            echo "  --original Launch original Claude Code"
-            echo "  --status   Show current environment settings"
-            exit 1
-            ;;
-    esac
-fi
+        
+        echo "Configuration updated. Starting Claude Code with GLM-4.5..."
+        launch_claude "$SKIP_PERMISSIONS"
+        ;;
+        
+    --original)
+        echo "Setting up original Claude Code..."
+        create_empty_settings
+        echo "Configuration updated. Starting original Claude Code..."
+        launch_claude "$SKIP_PERMISSIONS"
+        ;;
+        
+    --status)
+        echo "Current Claude Code environment settings:"
+        if [ -f "$SETTINGS_FILE" ]; then
+            echo "Settings file exists at: $SETTINGS_FILE"
+            echo "Contents:"
+            cat "$SETTINGS_FILE"
+        else
+            echo "No settings file found. Using default Claude Code configuration."
+        fi
+        ;;
+        
+    "")
+        # No command provided, launch original Claude Code
+        echo "Launching original Claude Code..."
+        create_empty_settings
+        launch_claude "$SKIP_PERMISSIONS"
+        ;;
+esac
